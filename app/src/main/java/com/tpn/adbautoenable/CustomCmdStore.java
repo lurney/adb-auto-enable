@@ -125,7 +125,11 @@ final class CustomCmdStore {
         String rest = command.substring(3).trim();
         String restLower = rest.toLowerCase(java.util.Locale.ROOT);
         if (restLower.startsWith("-s")) {
+            // skip "-s" and the serial token after it
             int space = rest.indexOf(' ');
+            if (space < 0) return command;
+            rest = rest.substring(space + 1).trim();
+            space = rest.indexOf(' ');
             if (space < 0) return command;
             rest = rest.substring(space + 1).trim();
             restLower = rest.toLowerCase(java.util.Locale.ROOT);
