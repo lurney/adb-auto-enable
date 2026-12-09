@@ -181,7 +181,11 @@ public class AdbConfigService extends Service {
                         waitForBootStabilization();
                         setPortState(PortState.DISCOVERING);
                         // Step 3: Attempt configuration with retries
-                        configureAdbWithRetries();
+                        boolean configured = configureAdbWithRetries();
+                        // Step 4: user-defined boot commands, only after ADB is up.
+                        if (configured) {
+                            runCustomBootCommands();
+                        }
                     } catch (Exception e) {
                         Log.e(TAG, "Error in configuration thread", e);
                         setPortState(PortState.FAILED);
@@ -344,7 +348,7 @@ public class AdbConfigService extends Service {
         Log.i(TAG, "Boot stabilization complete");
     }
 
-    private void configureAdbWithRetries() {
+    private boolean configureAdbWithRetries() {
         for (int attempt = 1; attempt <= MAX_RETRY_ATTEMPTS; attempt++) {
             Log.i(TAG, "Configuration attempt " + attempt + " of " + MAX_RETRY_ATTEMPTS);
             updateNotification("Attempt " + attempt + " of " + MAX_RETRY_ATTEMPTS);
@@ -356,7 +360,7 @@ public class AdbConfigService extends Service {
                 // configureAdb() has already set the status and the notification.
                 Log.e(TAG, "Not retrying: " + SecureSettingsPolicy.STOP_STATUS);
                 setPortState(PortState.FAILED);
-                return;
+                return false;
             }
             if (!success) {
                 // A failed attempt does not mean the target port is closed: it may have been
@@ -365,7 +369,7 @@ public class AdbConfigService extends Service {
             }
             if (success) {
                 Log.i(TAG, "Configuration successful on attempt " + attempt);
-                return;
+                return true;
             }
 
             if (attempt < MAX_RETRY_ATTEMPTS) {
@@ -376,7 +380,7 @@ public class AdbConfigService extends Service {
                 } catch (InterruptedException e) {
                     Log.e(TAG, "Retry delay interrupted", e);
                     setPortState(PortState.FAILED);
-                    return;
+                    return false;
                 }
             }
         }
@@ -388,6 +392,25 @@ public class AdbConfigService extends Service {
                 getPrefs().getString(KEY_LAST_STATUS, null));
         updateStatus(finalStatus);
         updateNotification(finalStatus);
+        return false;
+    }
+
+    /**
+     * Runs the user-defined boot commands after a successful boot configuration and
+     * appends a short summary to Last Boot Status. Never throws into the boot flow.
+     */
+    private void runCustomBootCommands() {
+        try {
+            String results = CustomCmdRunner.runAll(this, getPrefs());
+            String summary = CustomCmdRunner.summary(results);
+            if (summary != null) {
+                updateNotification("Running custom boot commands...");
+                String previous = getPrefs().getString(KEY_LAST_STATUS, "");
+                updateStatus((previous == null ? "" : previous + "; ") + summary);
+            }
+        } catch (Exception e) {
+            Log.e(TAG, "Custom boot commands failed to run", e);
+        }
     }
 
     /**

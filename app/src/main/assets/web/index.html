@@ -24,7 +24,7 @@
     </div>
 
     <div class="page-header">
-        <h1>🔧 ADB Auto-Enable Configuration</h1>
+        <h1>🔧 ADB Auto-Enable Lu</h1>
         <button type="button" id="theme-toggle" class="theme-toggle">🌓 Auto</button>
     </div>
     
@@ -145,6 +145,20 @@
             Test the full boot configuration sequence:
         </div>
         <button onclick="runTest()">▶️ Run Test Now</button>
+    </div>
+
+    <div class="card" id="custom-cmds-card">
+        <h2>🛠️ Custom Boot Commands</h2>
+        <div class="instruction">
+            Shell commands to run automatically after each successful boot configuration (in order).
+            You may include the <code>adb shell</code> prefix — it is stripped automatically.
+            A failing command does not stop the ones after it.
+        </div>
+        <div id="custom-cmds-list"></div>
+        <button onclick="addCustomCmd()" class="secondary">➕ Add Command</button>
+        <button onclick="saveCustomCmds()">💾 Save All</button>
+        <button id="run-all-cmds-btn" onclick="runAllCustomCmds()" class="warning">▶️ Run All Now</button>
+        <div id="custom-cmds-result" class="info" style="display:none"></div>
     </div>
     
     <div class="card">

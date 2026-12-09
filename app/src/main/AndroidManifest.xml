@@ -29,7 +29,7 @@
     <application
         android:directBootAware="true"
         android:allowBackup="false"
-        android:label="ADB Auto-Enable"
+        android:label="ADB Auto-Enable Lu"
         android:icon="@android:drawable/ic_dialog_info"
         android:supportsRtl="true"
         tools:ignore="DataExtractionRules">

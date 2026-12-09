@@ -163,6 +163,57 @@ public class AdbHelper {
         return output.toString();
     }
 
+    /**
+     * Runs one user-defined shell command for the custom boot commands feature and
+     * captures its output and exit status. The adb shell stream carries no exit
+     * code, so "; echo __ADB_AUTO_EXIT__$?" is appended and parsed out of the
+     * output. A missing marker counts as failure (timeout or broken stream).
+     */
+    public CustomCmdRunner.Result runShellForCustomCmd(String host, int port, String command, int timeoutMs) {
+        SimpleAdbManager manager = null;
+        try {
+            manager = new SimpleAdbManager(context);
+            manager.setTimeout(Math.max(4, timeoutMs / 1000), TimeUnit.SECONDS);
+            if (!manager.connect(host, port) || !manager.isConnected()) {
+                return new CustomCmdRunner.Result(null, command, false, "adb connect failed");
+            }
+            String full = command + CustomCmdRunner.exitMarker();
+            String output = executeShell(manager, full);
+            int marker = output.lastIndexOf("__ADB_AUTO_EXIT__");
+            if (marker < 0) {
+                return new CustomCmdRunner.Result(null, command, false,
+                        "no exit marker in output (timeout?): " + trimOutput(output));
+            }
+            String body = output.substring(0, marker);
+            String codePart = output.substring(marker + "__ADB_AUTO_EXIT__".length()).trim();
+            int exitCode = -1;
+            try {
+                exitCode = Integer.parseInt(codePart.split("\\s")[0].trim());
+            } catch (Exception ignored) {
+            }
+            boolean success = exitCode == 0;
+            String result = trimOutput(body) + (success ? "" : " (exit " + exitCode + ")");
+            return new CustomCmdRunner.Result(null, command, success, result.trim());
+        } catch (Exception e) {
+            Log.e(TAG, "Custom command failed: " + command, e);
+            return new CustomCmdRunner.Result(null, command, false, "exception: " + e.getMessage());
+        } finally {
+            if (manager != null) {
+                try {
+                    manager.close();
+                } catch (Exception e) {
+                    Log.e(TAG, "Error closing manager after custom command", e);
+                }
+            }
+        }
+    }
+
+    private static String trimOutput(String output) {
+        if (output == null) return "";
+        String trimmed = output.trim();
+        return trimmed.length() <= 1000 ? trimmed : trimmed.substring(0, 1000) + "...";
+    }
+
     public boolean selfGrantPermission(String host, int port, String packageName, String permission) {
         // Try loopback first
         if (executeSelfGrant("127.0.0.1", port, packageName, permission)) {

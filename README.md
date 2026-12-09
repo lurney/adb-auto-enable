@@ -289,3 +289,22 @@ Success! (with 3 retry attempts if needed)
 - [This Home Assistant Issue](https://github.com/home-assistant/core/issues/148359)
 - Uses [NanoHTTPD](https://github.com/NanoHttpd/nanohttpd) for embedded web server
 - Uses [libadb-android](https://github.com/MuntashirAkon/libadb-android) for ADB protocol implementation
+
+## Lu customization: Custom Boot Commands
+
+This fork adds user-defined shell commands that run automatically after each successful boot configuration:
+
+- Manage them in the web UI card **🛠️ Custom Boot Commands** (add / edit / reorder / enable / delete).
+- Each entry may include the `adb shell` prefix — it is stripped automatically before execution.
+- Commands run in order over the app's own adb connection; a failing command never stops the rest.
+- Per-command results (exit status + output) are shown in the web UI and summarised in Last Boot Status.
+- **Run All Now** executes every enabled command immediately; the ▶ button tests a single command without saving.
+
+API:
+
+| Endpoint | Method | Description |
+|---|---|---|
+| `/api/customcmds` | GET | List commands + last run results |
+| `/api/customcmds` | POST | Save commands (`commands=<json array of {id,text,enabled}>`) |
+| `/api/customcmds/run` | POST | Run all enabled commands now |
+| `/api/customcmds/runone` | POST | Run one ad-hoc command (`command=<text>`) |

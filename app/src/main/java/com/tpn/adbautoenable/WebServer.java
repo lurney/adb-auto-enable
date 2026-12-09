@@ -184,6 +184,12 @@ public class WebServer extends NanoHTTPD {
                 return method == Method.POST ? handleToggleWebServer(session) : methodNotAllowed("POST");
             case "/api/switchport":
                 return method == Method.POST ? handleToggleSwitchPort(session) : methodNotAllowed("POST");
+            case "/api/customcmds":
+                return method == Method.GET ? handleGetCustomCmds() : method == Method.POST ? handleSaveCustomCmds(session) : methodNotAllowed("GET, POST");
+            case "/api/customcmds/run":
+                return method == Method.POST ? handleRunCustomCmds() : methodNotAllowed("POST");
+            case "/api/customcmds/runone":
+                return method == Method.POST ? handleRunOneCustomCmd(session) : methodNotAllowed("POST");
             case "/api/logout":
                 return method == Method.POST ? handleLogout(session) : methodNotAllowed("POST");
             default:
@@ -356,6 +362,106 @@ public class WebServer extends NanoHTTPD {
                             + ApiJson.quote("Port switching " + (enable ? "enabled" : "disabled")) + "}");
         } catch (Exception e) {
             return internalError("Toggle port switching error", e);
+        }
+    }
+
+    // ---- Custom boot commands ---------------------------------------------------------------
+
+    private final AtomicBoolean customCmdRunActive = new AtomicBoolean(false);
+
+    private Response handleGetCustomCmds() {
+        try {
+            SharedPreferences prefs = getPrefs();
+            String commands = CustomCmdStore.toJson(CustomCmdStore.load(prefs));
+            String lastResult = prefs.getString(CustomCmdStore.KEY_LAST_RESULT, "[]");
+            return jsonResponse(Response.Status.OK,
+                    "{\"success\":true,\"commands\":" + commands + ",\"lastResult\":" + lastResult + "}");
+        } catch (Exception e) {
+            return internalError("Get custom commands error", e);
+        }
+    }
+
+    private Response handleSaveCustomCmds(IHTTPSession session) {
+        try {
+            Map<String, String> files = new HashMap<>();
+            session.parseBody(files);
+            String body = firstParam(session.getParameters(), "commands");
+            if (body == null) {
+                body = files.get("postData");
+            }
+            if (body == null || body.trim().isEmpty()) {
+                return jsonResponse(Response.Status.BAD_REQUEST, ApiJson.error("commands payload required"));
+            }
+            org.json.JSONArray array;
+            try {
+                array = new org.json.JSONArray(body);
+            } catch (org.json.JSONException e) {
+                return jsonResponse(Response.Status.BAD_REQUEST, ApiJson.error("commands must be a JSON array"));
+            }
+            String error = CustomCmdStore.save(getPrefs(), array);
+            if (error != null) {
+                return jsonResponse(Response.Status.BAD_REQUEST, ApiJson.error(error));
+            }
+            Log.i(TAG, "Web API: Custom boot commands saved (" + array.length() + " entries)");
+            return jsonResponse(Response.Status.OK, ApiJson.success("Custom commands saved"));
+        } catch (Exception e) {
+            return internalError("Save custom commands error", e);
+        }
+    }
+
+    /** Runs every enabled command synchronously and returns the per-command results. */
+    private Response handleRunCustomCmds() {
+        if (!customCmdRunActive.compareAndSet(false, true)) {
+            return jsonResponse(Response.Status.OK,
+                    ApiJson.failure("A custom command run is already in progress."));
+        }
+        try {
+            Log.i(TAG, "Web API: Running all custom boot commands");
+            String results = CustomCmdRunner.runAll(context, getPrefs());
+            if (results == null) {
+                results = getPrefs().getString(CustomCmdStore.KEY_LAST_RESULT, "[]");
+                if (results == null || results.isEmpty()) results = "[]";
+            }
+            String summary = CustomCmdRunner.summary(results);
+            return jsonResponse(Response.Status.OK,
+                    "{\"success\":true,\"message\":" + ApiJson.quote(summary == null ? "Nothing to run" : summary)
+                            + ",\"results\":" + results + "}");
+        } catch (Exception e) {
+            return internalError("Run custom commands error", e);
+        } finally {
+            customCmdRunActive.set(false);
+        }
+    }
+
+    /** Runs a single ad-hoc command (Run Now on one entry) without persisting anything. */
+    private Response handleRunOneCustomCmd(IHTTPSession session) {
+        try {
+            Map<String, String> files = new HashMap<>();
+            session.parseBody(files);
+            String text = firstParam(session.getParameters(), "command");
+            if (text == null) {
+                text = files.get("postData");
+            }
+            if (text == null || text.trim().isEmpty()) {
+                return jsonResponse(Response.Status.BAD_REQUEST, ApiJson.error("command required"));
+            }
+            if (text.length() > 2000) {
+                return jsonResponse(Response.Status.BAD_REQUEST, ApiJson.error("command too long"));
+            }
+            AdbEndpoint endpoint = discoverEndpoint();
+            if (endpoint == null) {
+                return jsonResponse(Response.Status.OK,
+                        ApiJson.failure("No adb endpoint reachable. Is the device paired and wireless debugging on?"));
+            }
+            CustomCmdRunner.Result result = adbHelper.runShellForCustomCmd(
+                    endpoint.host, endpoint.port,
+                    CustomCmdStore.stripAdbShellPrefix(text), 15000);
+            Log.i(TAG, "Web API: Run-one custom command " + (result.success ? "OK" : "FAILED") + ": " + text);
+            return jsonResponse(Response.Status.OK,
+                    "{\"success\":true,\"result\":{\"success\":" + result.success
+                            + ",\"output\":" + ApiJson.quote(result.output) + "}}");
+        } catch (Exception e) {
+            return internalError("Run one custom command error", e);
         }
     }
 

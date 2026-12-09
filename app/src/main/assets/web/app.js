@@ -378,6 +378,157 @@
                 });
         }
         
+        // ---- Custom boot commands ----
+        let customCmds = [];
+        let customCmdLastResult = {};
+
+        function escapeHtml(s) {
+            return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+        }
+
+        function renderCustomCmds() {
+            const list = document.getElementById('custom-cmds-list');
+            if (!customCmds.length) {
+                list.innerHTML = '<div class="info">No commands yet. Add one below.</div>';
+            } else {
+                list.innerHTML = customCmds.map((cmd, i) => {
+                    const res = customCmdLastResult[cmd.id];
+                    const badge = res
+                        ? (res.success ? '<span class="status good">✓ last run OK</span>'
+                                       : '<span class="status bad">✗ last run failed</span>')
+                        : '';
+                    const resOut = res && res.output ? '<div class="info">' + escapeHtml(res.output) + '</div>' : '';
+                    return '<div class="status-row" style="align-items:center;gap:6px;flex-wrap:wrap">' +
+                        '<input type="checkbox" ' + (cmd.enabled ? 'checked' : '') +
+                            ' onchange="customCmds[' + i + '].enabled=this.checked" title="Enabled">' +
+                        '<span style="min-width:24px">' + (i + 1) + '.</span>' +
+                        '<input type="text" style="flex:1;min-width:200px" value="' + escapeHtml(cmd.text) + '"' +
+                            ' onchange="customCmds[' + i + '].text=this.value" placeholder="adb shell ...">' +
+                        '<button class="secondary" style="padding:4px 8px" title="Move up"' +
+                            ' onclick="moveCustomCmd(' + i + ',-1)"' + (i === 0 ? ' disabled' : '') + '>↑</button>' +
+                        '<button class="secondary" style="padding:4px 8px" title="Move down"' +
+                            ' onclick="moveCustomCmd(' + i + ',1)"' + (i === customCmds.length - 1 ? ' disabled' : '') + '>↓</button>' +
+                        '<button class="secondary" style="padding:4px 8px" title="Run this command now"' +
+                            ' onclick="runOneCustomCmd(' + i + ',this)">▶</button>' +
+                        '<button class="danger" style="padding:4px 8px" title="Delete"' +
+                            ' onclick="deleteCustomCmd(' + i + ')">🗑</button>' +
+                        badge + resOut +
+                        '</div>';
+                }).join('');
+            }
+        }
+
+        function loadCustomCmds() {
+            fetch('/api/customcmds')
+                .then(r => r.json())
+                .then(data => {
+                    customCmds = data.commands || [];
+                    customCmdLastResult = {};
+                    (data.lastResult || []).forEach(res => { customCmdLastResult[res.id] = res; });
+                    renderCustomCmds();
+                })
+                .catch(e => {
+                    document.getElementById('custom-cmds-list').innerHTML =
+                        '<div class="info">Error loading commands: ' + escapeHtml(e.message) + '</div>';
+                });
+        }
+
+        function addCustomCmd() {
+            customCmds.push({
+                id: 'c' + Date.now() + Math.floor(Math.random() * 1000),
+                text: '',
+                enabled: true
+            });
+            renderCustomCmds();
+        }
+
+        function deleteCustomCmd(i) {
+            customCmds.splice(i, 1);
+            renderCustomCmds();
+        }
+
+        function moveCustomCmd(i, delta) {
+            const j = i + delta;
+            if (j < 0 || j >= customCmds.length) return;
+            const tmp = customCmds[i];
+            customCmds[i] = customCmds[j];
+            customCmds[j] = tmp;
+            renderCustomCmds();
+        }
+
+        function saveCustomCmds() {
+            const payload = customCmds.filter(c => c.text.trim() !== '');
+            showActivity('Saving custom commands...');
+            fetch('/api/customcmds', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/x-www-form-urlencoded'},
+                body: 'commands=' + encodeURIComponent(JSON.stringify(payload))
+            })
+            .then(r => r.json())
+            .then(data => {
+                if (data.success) {
+                    showResult(data.message, true);
+                    loadCustomCmds();
+                } else {
+                    showResult(data.error || data.message || 'Save failed', false);
+                }
+            })
+            .catch(e => showResult('Error: ' + e.message, false));
+        }
+
+        function showCustomCmdResults(message, results) {
+            const box = document.getElementById('custom-cmds-result');
+            customCmdLastResult = {};
+            (results || []).forEach(res => { customCmdLastResult[res.id] = res; });
+            box.style.display = 'block';
+            box.innerHTML = '<strong>' + escapeHtml(message) + '</strong>' +
+                (results || []).map(res =>
+                    '<div>' + (res.success ? '✓' : '✗') + ' <code>' + escapeHtml(res.command) + '</code>' +
+                    (res.output ? ' — ' + escapeHtml(res.output) : '') + '</div>').join('');
+            renderCustomCmds();
+        }
+
+        function runAllCustomCmds() {
+            const btn = document.getElementById('run-all-cmds-btn');
+            btn.disabled = true;
+            showActivity('Running all custom commands...');
+            fetch('/api/customcmds/run', {method: 'POST'})
+                .then(r => r.json())
+                .then(data => {
+                    showResult(data.message || (data.success === false ? 'Run failed' : 'Done'), data.success !== false);
+                    showCustomCmdResults(data.message || '', data.results || []);
+                })
+                .catch(e => showResult('Error: ' + e.message, false))
+                .finally(() => { btn.disabled = false; });
+        }
+
+        function runOneCustomCmd(i, btn) {
+            const cmd = customCmds[i];
+            if (!cmd || !cmd.text.trim()) return;
+            btn.disabled = true;
+            showActivity('Running command...');
+            fetch('/api/customcmds/runone', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/x-www-form-urlencoded'},
+                body: 'command=' + encodeURIComponent(cmd.text)
+            })
+            .then(r => r.json())
+            .then(data => {
+                if (data.success && data.result) {
+                    showResult(data.result.success ? 'Command OK' : 'Command failed', data.result.success);
+                    showCustomCmdResults('Last single-command run:', [{
+                        id: cmd.id, command: cmd.text,
+                        success: data.result.success, output: data.result.output
+                    }]);
+                } else {
+                    showResult(data.message || data.error || 'Run failed', false);
+                }
+            })
+            .catch(e => showResult('Error: ' + e.message, false))
+            .finally(() => { btn.disabled = false; });
+        }
+        
         document.addEventListener('DOMContentLoaded', function() {
             const logsContainer = document.getElementById('logs-container');
             const pausedIndicator = document.getElementById('paused-indicator');
@@ -411,6 +562,7 @@
         
         refreshStatus();
         refreshLogs();
+        loadCustomCmds();
         
         setInterval(refreshStatus, 5000);
         startLogsAutoRefresh();
